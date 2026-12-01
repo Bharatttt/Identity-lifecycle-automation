@@ -1,0 +1,35 @@
+[
+  {
+    "employee_id": "E1001",
+    "first_name": "Aarav",
+    "last_name": "Sharma",
+    "email": "aarav.sharma@example.com",
+    "department": "Engineering",
+    "role": "Software Engineer",
+    "status": "active",
+    "manager_email": "priya.manager@example.com",
+    "effective_date": "16-07-2026"
+  },
+  {
+    "employee_id": "E1002",
+    "first_name": "Meera",
+    "last_name": "Iyer",
+    "email": "meera.iyer@example.com",
+    "department": "Finance",
+    "role": "Financial Analyst",
+    "status": "active",
+    "manager_email": "finance.manager@example.com",
+    "effective_date": "01-06-2026"
+  },
+  {
+    "employee_id": "E1003",
+    "first_name": "Rohan",
+    "last_name": "Das",
+    "email": "rohan.das@example.com",
+    "department": "Sales",
+    "role": "Account Executive",
+    "status": "active",
+    "manager_email": "sales.manager@example.com",
+    "effective_date": "01-06-2026"
+  }
+]

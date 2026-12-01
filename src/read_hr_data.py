@@ -1,7 +1,12 @@
-from __future__ import annotations
+"""Aggregate the authoritative source (HR).
+
+SailPoint term: the HR system is the "authoritative source" - the source of
+truth for who exists. Reading it in is called "aggregation".
+"""
 
 import csv
 from pathlib import Path
+from typing import Dict, List
 
 from rbac import get_required_groups, load_rbac_mapping
 
@@ -23,7 +28,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 HR_FILE = PROJECT_ROOT / "data" / "hr_users.csv"
 
 
-def validate_user(user: dict[str, str], row_number: int) -> None:
+def validate_user(user: Dict[str, str], row_number: int) -> None:
     missing_fields = REQUIRED_FIELDS - user.keys()
     if missing_fields:
         raise ValueError(
@@ -53,8 +58,8 @@ def validate_user(user: dict[str, str], row_number: int) -> None:
         )
 
 
-def read_hr_users(csv_path: Path) -> list[dict[str, str]]:
-    users: list[dict[str, str]] = []
+def aggregate_hr_source(csv_path: Path = HR_FILE) -> List[Dict[str, str]]:
+    users = []  # type: List[Dict[str, str]]
 
     with csv_path.open(mode="r", encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
@@ -71,11 +76,15 @@ def read_hr_users(csv_path: Path) -> list[dict[str, str]]:
     return users
 
 
+# Backwards-compatible name used by older code.
+read_hr_users = aggregate_hr_source
+
+
 if __name__ == "__main__":
-    users = read_hr_users(HR_FILE)
+    users = aggregate_hr_source(HR_FILE)
     mapping = load_rbac_mapping()
 
-    print(f"Loaded {len(users)} HR records from: {HR_FILE.name}\n")
+    print(f"Aggregated {len(users)} identities from authoritative source: {HR_FILE.name}\n")
 
     for user in users:
         print(

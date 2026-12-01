@@ -11,6 +11,7 @@ Current development is local and safe: use mock data only unless explicitly told
 - Never print or log secrets.
 - Keep `.env`, `.venv/`, logs, local state, and `__pycache__/` out of Git.
 - Treat the mock AD JSON directory as read-only unless a task explicitly asks for a controlled simulation write.
+- Clean demo data lives in `seed/`; runtime copies in `mock_data/` and `state/` are gitignored.
 - Do not use destructive terminal commands such as `rm -rf`, `rmdir /s`, `del /s`, git reset, git clean, or force push.
 
 ## Python compatibility
@@ -27,7 +28,7 @@ Current development is local and safe: use mock data only unless explicitly told
 - Never remove groups outside an explicit JML-managed group registry.
 - Disable before cleanup for leaver actions.
 - Maintain timestamped JSONL audit events with run_id, lifecycle event, employee ID, action, system, status, mode, and non-secret details.
-- Valid statuses include PLANNED, BLOCKED, SKIPPED, NOT_FOUND, SUCCESS, and FAILED.
+- Valid statuses include PLANNED, APPLIED, BLOCKED, SKIPPED, NOT_FOUND, FAILED, ROLLED_BACK, and FLAGGED (orphan accounts).
 
 ## Code quality
 - Inspect existing files before editing.

@@ -1,4 +1,5 @@
 import json
+import shutil
 from contextlib import redirect_stdout
 from io import StringIO
 import sys
@@ -14,21 +15,29 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from action_planner import build_action_plan
+from demo_state import SEED_AD_FILE, SEED_SNAPSHOT_FILE
 from mock_ad_connector import MockActiveDirectoryConnector
 from rbac import load_rbac_mapping
-from run_lifecycle import APPLY_MOCK_MODE, run_lifecycle
+from run_lifecycle import APPLY_MOCK_MODE, DRY_RUN_MODE, run_lifecycle
+
+
+def copy_seed_snapshot(temp_root: Path) -> Path:
+    """Tests never touch the real state/ folder: they use a temp copy of the seed."""
+    state_file = temp_root / "previous_hr_snapshot.json"
+    shutil.copy2(SEED_SNAPSHOT_FILE, state_file)
+    return state_file
 
 
 class GroupReconciliationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mapping = load_rbac_mapping()
-        self.base_connector = MockActiveDirectoryConnector()
+        self.base_connector = MockActiveDirectoryConnector(directory_file=SEED_AD_FILE)
 
     def test_mover_uses_actual_mock_ad_memberships_and_keeps_unmanaged_groups(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             directory_path = Path(temp_dir) / "ad_directory.json"
 
-            with (PROJECT_ROOT / "mock_data" / "ad_directory.json").open(
+            with SEED_AD_FILE.open(
                 mode="r",
                 encoding="utf-8",
             ) as source_file:
@@ -121,7 +130,7 @@ class GroupReconciliationTests(unittest.TestCase):
             backup_root = temp_root / "backups"
             audit_log_file = temp_root / "jml_audit.jsonl"
 
-            with (PROJECT_ROOT / "mock_data" / "ad_directory.json").open(
+            with SEED_AD_FILE.open(
                 mode="r",
                 encoding="utf-8",
             ) as source_file:
@@ -140,6 +149,7 @@ class GroupReconciliationTests(unittest.TestCase):
                     directory_file=directory_path,
                     audit_log_file=audit_log_file,
                     backup_root=backup_root,
+                    state_file=copy_seed_snapshot(temp_root),
                 )
 
             with directory_path.open(mode="r", encoding="utf-8") as result_file:
@@ -165,7 +175,7 @@ class GroupReconciliationTests(unittest.TestCase):
             backup_root = temp_root / "backups"
             audit_log_file = temp_root / "jml_audit.jsonl"
 
-            with (PROJECT_ROOT / "mock_data" / "ad_directory.json").open(
+            with SEED_AD_FILE.open(
                 mode="r",
                 encoding="utf-8",
             ) as source_file:
@@ -200,6 +210,7 @@ class GroupReconciliationTests(unittest.TestCase):
                     directory_file=directory_path,
                     audit_log_file=audit_log_file,
                     backup_root=backup_root,
+                    state_file=copy_seed_snapshot(temp_root),
                 )
 
             with directory_path.open(mode="r", encoding="utf-8") as result_file:
@@ -220,7 +231,7 @@ class GroupReconciliationTests(unittest.TestCase):
             backup_root = temp_root / "backups"
             audit_log_file = temp_root / "jml_audit.jsonl"
 
-            with (PROJECT_ROOT / "mock_data" / "ad_directory.json").open(
+            with SEED_AD_FILE.open(
                 mode="r",
                 encoding="utf-8",
             ) as source_file:
@@ -250,6 +261,7 @@ class GroupReconciliationTests(unittest.TestCase):
                         directory_file=directory_path,
                         audit_log_file=audit_log_file,
                         backup_root=backup_root,
+                        state_file=copy_seed_snapshot(temp_root),
                     )
 
             with directory_path.open(mode="r", encoding="utf-8") as result_file:
@@ -262,6 +274,104 @@ class GroupReconciliationTests(unittest.TestCase):
 
             self.assertIn('"status": "FAILED"', audit_log)
             self.assertIn('"status": "ROLLED_BACK"', audit_log)
+
+    def test_joiner_with_existing_account_is_not_created_twice(self):
+        event = {
+            "event_type": "JOINER",
+            "employee_id": "E1001",
+            "email": "aarav.sharma@example.com",
+            "current_user": {
+                "employee_id": "E1001",
+                "department": "Engineering",
+                "role": "Software Engineer",
+                "email": "aarav.sharma@example.com",
+                "status": "active",
+            },
+            "previous_user": None,
+            "changes": {},
+        }
+
+        actions = build_action_plan(event, self.mapping, connector=self.base_connector)
+        ad_actions = [a for a in actions if a["target_system"] == "ACTIVE_DIRECTORY"]
+
+        self.assertEqual(ad_actions[0]["action"], "CREATE_USER")
+        self.assertEqual(ad_actions[0]["status"], "SKIPPED")
+        # E1001 already has all the right groups, so nothing else to do in AD.
+        self.assertEqual(len(ad_actions), 1)
+
+    def test_orphan_account_is_flagged_and_left_untouched(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            directory_path = temp_root / "ad_directory.json"
+            audit_log_file = temp_root / "jml_audit.jsonl"
+            shutil.copy2(SEED_AD_FILE, directory_path)
+
+            with redirect_stdout(StringIO()):
+                result = run_lifecycle(
+                    mode=APPLY_MOCK_MODE,
+                    directory_file=directory_path,
+                    audit_log_file=audit_log_file,
+                    backup_root=temp_root / "backups",
+                    state_file=copy_seed_snapshot(temp_root),
+                )
+
+            self.assertEqual(result["orphan_accounts"], ["E0950"])
+
+            with directory_path.open(mode="r", encoding="utf-8") as result_file:
+                directory = json.load(result_file)
+            orphan = next(u for u in directory["users"] if u["employee_id"] == "E0950")
+            self.assertTrue(orphan["enabled"])
+            self.assertIn("GG-Sales", orphan["groups"])
+            self.assertIn("REVIEW_ORPHAN_ACCOUNT", audit_log_file.read_text(encoding="utf-8"))
+
+    def test_second_run_after_apply_has_nothing_to_change(self):
+        """Idempotency: apply once, then a dry-run should find no AD work left."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            directory_path = temp_root / "ad_directory.json"
+            audit_log_file = temp_root / "jml_audit.jsonl"
+            state_file = copy_seed_snapshot(temp_root)
+            shutil.copy2(SEED_AD_FILE, directory_path)
+
+            common = dict(
+                directory_file=directory_path,
+                audit_log_file=audit_log_file,
+                backup_root=temp_root / "backups",
+                state_file=state_file,
+            )
+
+            with redirect_stdout(StringIO()):
+                first = run_lifecycle(mode=APPLY_MOCK_MODE, **common)
+                second = run_lifecycle(mode=DRY_RUN_MODE, **common)
+
+            self.assertEqual(first["event_counts"]["MOVER"], 1)
+            self.assertEqual(first["status_counts"]["FAILED"], 0)
+
+            # The snapshot was saved, so nobody is a joiner/mover/leaver anymore.
+            self.assertEqual(second["event_counts"]["UNCHANGED"], 4)
+            self.assertEqual(second["status_counts"]["PLANNED"], 0)
+
+    def test_fresh_clone_initializes_from_seed_and_detects_mover(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            directory_path = temp_root / "mock_data" / "ad_directory.json"
+            state_file = temp_root / "state" / "previous_hr_snapshot.json"
+
+            with redirect_stdout(StringIO()):
+                result = run_lifecycle(
+                    mode=DRY_RUN_MODE,
+                    directory_file=directory_path,
+                    audit_log_file=temp_root / "jml_audit.jsonl",
+                    backup_root=temp_root / "backups",
+                    state_file=state_file,
+                )
+
+            self.assertTrue(directory_path.exists())
+            self.assertTrue(state_file.exists())
+            self.assertEqual(result["event_counts"]["JOINER"], 1)
+            self.assertEqual(result["event_counts"]["MOVER"], 1)
+            self.assertEqual(result["event_counts"]["LEAVER"], 1)
+            self.assertEqual(result["event_counts"]["UNCHANGED"], 1)
 
 
 if __name__ == "__main__":

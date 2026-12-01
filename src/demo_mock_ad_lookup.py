@@ -2,7 +2,7 @@ from mock_ad_connector import MockActiveDirectoryConnector
 
 
 def main() -> None:
-    connector = MockActiveDirectoryConnector()
+    connector = MockActiveDirectoryConnector()  # run src/cli.py once first (creates mock_data/)
 
     user = connector.find_user_by_employee_id("E1002")
 
