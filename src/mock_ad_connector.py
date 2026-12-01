@@ -90,6 +90,7 @@ class MockActiveDirectoryConnector:
             "department": user_data.get("department", ""),
             "title": user_data.get("role", user_data.get("title", "")),
             "enabled": True,
+            "account_state": "ACTIVE",
             "groups": [],
         }
 
@@ -118,6 +119,9 @@ class MockActiveDirectoryConnector:
         if "enabled" in attributes:
             user["enabled"] = attributes["enabled"]
 
+        if "account_state" in attributes:
+            user["account_state"] = attributes["account_state"]
+
     def add_group_membership(self, employee_id: str, group_name: str) -> None:
         user = self.find_user_by_employee_id(employee_id)
 
@@ -138,7 +142,22 @@ class MockActiveDirectoryConnector:
             user["groups"].remove(group_name)
 
     def disable_user(self, employee_id: str) -> None:
-        self.update_user_attributes(employee_id, {"enabled": False})
+        """Leaver: account off for good (access is cleaned up separately)."""
+        self.update_user_attributes(
+            employee_id, {"enabled": False, "account_state": "DISABLED"}
+        )
+
+    def suspend_user(self, employee_id: str) -> None:
+        """Leave of absence: sign-in off, group memberships KEPT."""
+        self.update_user_attributes(
+            employee_id, {"enabled": False, "account_state": "SUSPENDED"}
+        )
+
+    def enable_user(self, employee_id: str) -> None:
+        """Returner: sign-in back on."""
+        self.update_user_attributes(
+            employee_id, {"enabled": True, "account_state": "ACTIVE"}
+        )
 
     def remove_managed_group_memberships(
         self,

@@ -31,5 +31,27 @@
     "status": "active",
     "manager_email": "sales.manager@example.com",
     "effective_date": "01-06-2026"
+  },
+  {
+    "employee_id": "E1005",
+    "first_name": "Kavya",
+    "last_name": "Nair",
+    "email": "kavya.nair@example.com",
+    "department": "Engineering",
+    "role": "Software Engineer",
+    "status": "active",
+    "manager_email": "priya.manager@example.com",
+    "effective_date": "01-06-2026"
+  },
+  {
+    "employee_id": "E1006",
+    "first_name": "Vikram",
+    "last_name": "Singh",
+    "email": "vikram.singh@example.com",
+    "department": "Sales",
+    "role": "Account Executive",
+    "status": "leave",
+    "manager_email": "sales.manager@example.com",
+    "effective_date": "01-06-2026"
   }
 ]

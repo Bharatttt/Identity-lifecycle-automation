@@ -34,9 +34,37 @@ def classify_user(
         return "LEAVER", {}
 
     if previous_user is None:
+        # New hire (even one who starts on leave: the planner suspends the
+        # new account straight away in that case).
         return "JOINER", {}
 
-    changes = {
+    previous_status = previous_user.get("status", "active")
+
+    if current_user["status"] == "leave":
+        # Lifecycle state ACTIVE -> SUSPENDED: disable sign-in, KEEP access,
+        # because the person is coming back.
+        if previous_status == "leave":
+            return "UNCHANGED", {}
+        return "LEAVE_OF_ABSENCE", {}
+
+    changes = _tracked_changes(previous_user, current_user)
+
+    if previous_status in ("leave", "terminated"):
+        # Lifecycle state SUSPENDED/TERMINATED -> ACTIVE: back from leave, or
+        # rehired. Re-enable the account and re-check access (role may differ).
+        return "RETURNER", changes
+
+    if changes:
+        return "MOVER", changes
+
+    return "UNCHANGED", {}
+
+
+def _tracked_changes(
+    previous_user: Dict[str, str],
+    current_user: Dict[str, str],
+) -> Dict[str, Dict[str, str]]:
+    return {
         field: {
             "before": previous_user.get(field, ""),
             "after": current_user.get(field, ""),
@@ -44,11 +72,6 @@ def classify_user(
         for field in TRACKED_MOVER_FIELDS
         if previous_user.get(field, "") != current_user.get(field, "")
     }
-
-    if changes:
-        return "MOVER", changes
-
-    return "UNCHANGED", {}
 
 
 def classify_all_users(

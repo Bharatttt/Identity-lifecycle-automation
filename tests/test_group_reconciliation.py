@@ -15,6 +15,7 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from action_planner import build_action_plan
+from lifecycle import classify_user
 from demo_state import SEED_AD_FILE, SEED_SNAPSHOT_FILE
 from mock_ad_connector import MockActiveDirectoryConnector
 from rbac import load_rbac_mapping
@@ -348,7 +349,7 @@ class GroupReconciliationTests(unittest.TestCase):
             self.assertEqual(first["status_counts"]["FAILED"], 0)
 
             # The snapshot was saved, so nobody is a joiner/mover/leaver anymore.
-            self.assertEqual(second["event_counts"]["UNCHANGED"], 4)
+            self.assertEqual(second["event_counts"]["UNCHANGED"], 6)
             self.assertEqual(second["status_counts"]["PLANNED"], 0)
 
     def test_fresh_clone_initializes_from_seed_and_detects_mover(self):
@@ -372,6 +373,106 @@ class GroupReconciliationTests(unittest.TestCase):
             self.assertEqual(result["event_counts"]["MOVER"], 1)
             self.assertEqual(result["event_counts"]["LEAVER"], 1)
             self.assertEqual(result["event_counts"]["UNCHANGED"], 1)
+
+    # ---- Lifecycle states: leave of absence and return ----
+
+    def test_lifecycle_state_transitions_are_classified(self):
+        def user(status, role="Software Engineer"):
+            return {"employee_id": "E1", "status": status, "department": "Engineering",
+                    "role": role, "manager_email": "m@example.com"}
+
+        cases = [
+            (user("active"), user("leave"), "LEAVE_OF_ABSENCE"),
+            (user("leave"), user("leave"), "UNCHANGED"),
+            (user("leave"), user("active"), "RETURNER"),
+            (user("terminated"), user("active"), "RETURNER"),  # rehire
+            (user("active"), user("terminated"), "LEAVER"),
+            (user("terminated"), user("terminated"), "UNCHANGED"),
+        ]
+        for previous, current, expected in cases:
+            event_type, _ = classify_user(current, previous)
+            self.assertEqual(
+                event_type, expected,
+                "{} -> {}".format(previous["status"], current["status"]),
+            )
+
+    def test_returner_with_new_role_gets_access_rechecked(self):
+        event = {
+            "event_type": "RETURNER",
+            "employee_id": "E1006",
+            "email": "vikram.singh@example.com",
+            "current_user": {
+                "employee_id": "E1006",
+                "department": "Finance",
+                "role": "Financial Analyst",
+                "email": "vikram.singh@example.com",
+                "status": "active",
+            },
+            "previous_user": None,
+            "changes": {"department": {"before": "Sales", "after": "Finance"}},
+        }
+
+        actions = build_action_plan(event, self.mapping, connector=self.base_connector)
+        ad = [(a["action"], a.get("group")) for a in actions if a["target_system"] == "ACTIVE_DIRECTORY"]
+
+        self.assertEqual(ad[0], ("ENABLE_USER", None))
+        self.assertIn(("UPDATE_USER_ATTRIBUTES", None), ad)
+        self.assertIn(("ADD_GROUP_MEMBERSHIP", "GG-Finance"), ad)
+        self.assertIn(("REMOVE_GROUP_MEMBERSHIP", "GG-Sales"), ad)
+        self.assertNotIn(("REMOVE_GROUP_MEMBERSHIP", "GG-All-Employees"), ad)
+
+    def test_joiner_starting_on_leave_is_created_then_suspended(self):
+        event = {
+            "event_type": "JOINER",
+            "employee_id": "E2000",
+            "email": "new.person@example.com",
+            "current_user": {
+                "employee_id": "E2000",
+                "department": "Finance",
+                "role": "Financial Analyst",
+                "email": "new.person@example.com",
+                "status": "leave",
+            },
+            "previous_user": None,
+            "changes": {},
+        }
+
+        actions = build_action_plan(event, self.mapping, connector=self.base_connector)
+        ad_actions = [a["action"] for a in actions if a["target_system"] == "ACTIVE_DIRECTORY"]
+
+        self.assertEqual(ad_actions[0], "CREATE_USER")
+        self.assertEqual(ad_actions[-1], "SUSPEND_USER")
+
+    def test_apply_mock_suspends_leave_and_reenables_returner(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            directory_path = temp_root / "ad_directory.json"
+            shutil.copy2(SEED_AD_FILE, directory_path)
+
+            with redirect_stdout(StringIO()):
+                result = run_lifecycle(
+                    mode=APPLY_MOCK_MODE,
+                    directory_file=directory_path,
+                    audit_log_file=temp_root / "jml_audit.jsonl",
+                    backup_root=temp_root / "backups",
+                    state_file=copy_seed_snapshot(temp_root),
+                )
+
+            self.assertEqual(result["event_counts"]["LEAVE_OF_ABSENCE"], 1)
+            self.assertEqual(result["event_counts"]["RETURNER"], 1)
+
+            with directory_path.open(mode="r", encoding="utf-8") as result_file:
+                users = {u["employee_id"]: u for u in json.load(result_file)["users"]}
+
+            kavya = users["E1005"]  # on leave: off, but access kept
+            self.assertFalse(kavya["enabled"])
+            self.assertEqual(kavya["account_state"], "SUSPENDED")
+            self.assertIn("GG-Software-Developers", kavya["groups"])
+
+            vikram = users["E1006"]  # back from leave: on again
+            self.assertTrue(vikram["enabled"])
+            self.assertEqual(vikram["account_state"], "ACTIVE")
+            self.assertIn("GG-Sales-Account-Executives", vikram["groups"])
 
 
 if __name__ == "__main__":

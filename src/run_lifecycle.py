@@ -51,7 +51,7 @@ def print_action(action):
 
 def print_event(event):
     print(
-        f"\n{event['event_type']:<10} | "
+        f"\n{event['event_type']:<16} | "
         f"{event['employee_id']} | "
         f"{event['email']}"
     )
@@ -71,6 +71,8 @@ def print_summary(event_counts, status_counts, action_count, mode, orphan_count=
     print(f"    Joiners:          {event_counts['JOINER']}")
     print(f"    Movers:           {event_counts['MOVER']}")
     print(f"    Leavers:          {event_counts['LEAVER']}")
+    print(f"    On leave:         {event_counts['LEAVE_OF_ABSENCE']} (suspended, access kept)")
+    print(f"    Returners:        {event_counts['RETURNER']} (re-enabled, access re-checked)")
     print(f"    Unchanged:        {event_counts['UNCHANGED']}")
     print(f"    Orphan accounts:  {orphan_count} (flagged for review, not changed)")
     print(f"  Actions (total {action_count})")
@@ -143,6 +145,14 @@ def _apply_active_directory_action(
 
     if action["action"] == "DISABLE_USER":
         connector.disable_user(employee_id)
+        return {"status": "APPLIED"}
+
+    if action["action"] == "SUSPEND_USER":
+        connector.suspend_user(employee_id)
+        return {"status": "APPLIED"}
+
+    if action["action"] == "ENABLE_USER":
+        connector.enable_user(employee_id)
         return {"status": "APPLIED"}
 
     if action["action"] == "REMOVE_MANAGED_GROUP_MEMBERSHIPS":

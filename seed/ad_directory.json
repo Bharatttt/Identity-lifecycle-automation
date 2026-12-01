@@ -9,6 +9,7 @@
       "department": "Engineering",
       "title": "Software Engineer",
       "enabled": true,
+      "account_state": "ACTIVE",
       "groups": [
         "GG-All-Employees",
         "GG-Engineering",
@@ -25,6 +26,7 @@
       "department": "Finance",
       "title": "Financial Analyst",
       "enabled": true,
+      "account_state": "ACTIVE",
       "groups": [
         "GG-All-Employees",
         "GG-Finance",
@@ -42,10 +44,45 @@
       "department": "Sales",
       "title": "Contractor",
       "enabled": true,
+      "account_state": "ACTIVE",
       "groups": [
         "GG-All-Employees",
         "GG-CRM-Users",
         "GG-Sales"
+      ]
+    },
+    {
+      "employee_id": "E1005",
+      "sam_account_name": "test.kavya",
+      "user_principal_name": "test.kavya@lab.example.local",
+      "display_name": "Kavya Nair (Test)",
+      "email": "test.kavya@lab.example.local",
+      "department": "Engineering",
+      "title": "Software Engineer",
+      "enabled": true,
+      "account_state": "ACTIVE",
+      "groups": [
+        "GG-All-Employees",
+        "GG-Engineering",
+        "GG-Git-Users",
+        "GG-Software-Developers"
+      ]
+    },
+    {
+      "employee_id": "E1006",
+      "sam_account_name": "test.vikram",
+      "user_principal_name": "test.vikram@lab.example.local",
+      "display_name": "Vikram Singh (Test)",
+      "email": "test.vikram@lab.example.local",
+      "department": "Sales",
+      "title": "Account Executive",
+      "enabled": false,
+      "account_state": "SUSPENDED",
+      "groups": [
+        "GG-All-Employees",
+        "GG-CRM-Users",
+        "GG-Sales",
+        "GG-Sales-Account-Executives"
       ]
     }
   ],

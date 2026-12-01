@@ -57,6 +57,23 @@ def _make_action(
     return result
 
 
+def _reconcile_ad_groups(
+    actual_groups: List[str],
+    desired_groups: List[str],
+    managed_ad_groups: set,
+) -> List[Dict[str, Any]]:
+    """Compare what the account HAS with what policy REQUIRES.
+
+    Only managed groups are considered, so unmanaged groups (for example
+    GG-Shadow-Access) are never added or removed by this tool.
+    """
+    return _build_group_actions(
+        previous_groups=[g for g in actual_groups if g in managed_ad_groups],
+        desired_groups=[g for g in desired_groups if g in managed_ad_groups],
+        target_system="ACTIVE_DIRECTORY",
+    )
+
+
 def get_groups_for_user(
     user: Dict[str, str],
     mapping: Dict[str, Any],
@@ -96,10 +113,6 @@ def build_action_plan(
         )
 
         if existing_account:
-            actual_managed_groups = [
-                group for group in existing_account.get("groups", [])
-                if group in managed_ad_groups
-            ]
             actions = [
                 _make_action(
                     target_system="ACTIVE_DIRECTORY",
@@ -109,10 +122,10 @@ def build_action_plan(
                 ),
             ]
             actions.extend(
-                _build_group_actions(
-                    previous_groups=actual_managed_groups,
-                    desired_groups=desired_managed_groups,
-                    target_system="ACTIVE_DIRECTORY",
+                _reconcile_ad_groups(
+                    existing_account.get("groups", []),
+                    desired_managed_groups,
+                    managed_ad_groups,
                 )
             )
         else:
@@ -127,6 +140,16 @@ def build_action_plan(
                     previous_groups=[],
                     desired_groups=desired_managed_groups,
                     target_system="ACTIVE_DIRECTORY",
+                )
+            )
+
+        if current_user["status"] == "leave":
+            # Hired but starting on leave: create with access, sign-in off.
+            actions.append(
+                _make_action(
+                    target_system="ACTIVE_DIRECTORY",
+                    action="SUSPEND_USER",
+                    details={"reason": "Joiner starts on leave"},
                 )
             )
 
@@ -152,15 +175,6 @@ def build_action_plan(
         previous_groups = get_groups_for_user(previous_user, mapping)
         actual_groups = connector.get_user_groups(current_user["employee_id"])
 
-        actual_managed_groups = [
-            group for group in actual_groups
-            if group in managed_ad_groups
-        ]
-        desired_managed_groups = [
-            group for group in desired_groups["ad_groups"]
-            if group in managed_ad_groups
-        ]
-
         actions = [
             _make_action(
                 target_system="ACTIVE_DIRECTORY",
@@ -172,29 +186,89 @@ def build_action_plan(
             ),
         ]
 
-        for group in sorted(set(desired_managed_groups) - set(actual_managed_groups)):
-            actions.append(
-                _make_action(
-                    target_system="ACTIVE_DIRECTORY",
-                    action="ADD_GROUP_MEMBERSHIP",
-                    group=group,
-                )
-            )
-
-        for group in sorted(set(actual_managed_groups) - set(desired_managed_groups)):
-            actions.append(
-                _make_action(
-                    target_system="ACTIVE_DIRECTORY",
-                    action="REMOVE_GROUP_MEMBERSHIP",
-                    group=group,
-                )
-            )
+        actions.extend(
+            _reconcile_ad_groups(actual_groups, desired_groups["ad_groups"], managed_ad_groups)
+        )
 
         actions.extend(
             _build_group_actions(
                 previous_groups=previous_groups["entra_groups"],
                 desired_groups=desired_groups["entra_groups"],
                 target_system="ENTRA_ID",
+            )
+        )
+
+        return actions
+
+    if event_type == "LEAVE_OF_ABSENCE":
+        # Suspend, do NOT remove access: the person is coming back.
+        if not connector.find_user_by_employee_id(current_user["employee_id"]):
+            return [
+                _make_action(
+                    target_system="ACTIVE_DIRECTORY",
+                    action="SUSPEND_USER",
+                    status="NOT_FOUND",
+                    details={"reason": "Mock AD account not found"},
+                ),
+            ]
+
+        return [
+            _make_action(
+                target_system="ACTIVE_DIRECTORY",
+                action="SUSPEND_USER",
+                details={"reason": "Leave of absence: sign-in disabled, access kept"},
+            ),
+            _make_action(
+                target_system="ENTRA_ID",
+                action="SUSPEND_USER",
+            ),
+        ]
+
+    if event_type == "RETURNER":
+        account = connector.find_user_by_employee_id(current_user["employee_id"])
+
+        if not account:
+            return [
+                _make_action(
+                    target_system="ACTIVE_DIRECTORY",
+                    action="ENABLE_USER",
+                    status="NOT_FOUND",
+                    details={"reason": "Mock AD account not found"},
+                ),
+            ]
+
+        desired_groups = get_groups_for_user(current_user, mapping)
+
+        actions = [
+            _make_action(
+                target_system="ACTIVE_DIRECTORY",
+                action="ENABLE_USER",
+                details={"reason": "Returned to active status"},
+            ),
+        ]
+
+        if event["changes"]:
+            actions.append(
+                _make_action(
+                    target_system="ACTIVE_DIRECTORY",
+                    action="UPDATE_USER_ATTRIBUTES",
+                )
+            )
+
+        # Re-check access: role may have changed while away, or a rehire's
+        # groups may have been removed when they left.
+        actions.extend(
+            _reconcile_ad_groups(
+                account.get("groups", []),
+                desired_groups["ad_groups"],
+                managed_ad_groups,
+            )
+        )
+
+        actions.append(
+            _make_action(
+                target_system="ENTRA_ID",
+                action="ENABLE_USER",
             )
         )
 
