@@ -1,8 +1,16 @@
+# Python
 .venv/
 __pycache__/
 *.pyc
+
+# Secrets
 .env
-logs/*.jsonl
-mock_data/backups/*.json
-state/*.json
+
+# Runtime artifacts (recreated from seed/ or by running the tool)
+logs/
+backups/
+state/
+mock_data/ad_directory.json
+
+# Editor
 .vscode/

@@ -22,22 +22,6 @@
       "user_principal_name": "test.meera@lab.example.local",
       "display_name": "Meera Iyer (Test)",
       "email": "test.meera@lab.example.local",
-      "department": "Engineering",
-      "title": "QA Engineer",
-      "enabled": true,
-      "groups": [
-        "GG-All-Employees",
-        "GG-Engineering",
-        "GG-QA-Engineers",
-        "GG-Test-Environment"
-      ]
-    },
-    {
-      "employee_id": "E1004",
-      "sam_account_name": "ananya.rao",
-      "user_principal_name": "ananya.rao@example.com",
-      "display_name": "Ananya Rao (Test)",
-      "email": "ananya.rao@example.com",
       "department": "Finance",
       "title": "Financial Analyst",
       "enabled": true,
@@ -45,7 +29,23 @@
         "GG-All-Employees",
         "GG-Finance",
         "GG-Finance-Analysts",
-        "GG-Finance-Reporting"
+        "GG-Finance-Reporting",
+        "GG-Shadow-Access"
+      ]
+    },
+    {
+      "employee_id": "E0950",
+      "sam_account_name": "test.oldcontractor",
+      "user_principal_name": "test.oldcontractor@lab.example.local",
+      "display_name": "Old Contractor (Test)",
+      "email": "test.oldcontractor@lab.example.local",
+      "department": "Sales",
+      "title": "Contractor",
+      "enabled": true,
+      "groups": [
+        "GG-All-Employees",
+        "GG-CRM-Users",
+        "GG-Sales"
       ]
     }
   ],
@@ -61,6 +61,7 @@
     "GG-Finance-Reporting",
     "GG-Sales",
     "GG-Sales-Account-Executives",
-    "GG-CRM-Users"
+    "GG-CRM-Users",
+    "GG-Shadow-Access"
   ]
 }

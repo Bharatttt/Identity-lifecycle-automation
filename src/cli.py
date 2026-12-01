@@ -2,6 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from demo_state import reset_demo_state
 from run_lifecycle import APPLY_MOCK_MODE, DRY_RUN_MODE, run_lifecycle
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +14,8 @@ MENU_TEXT = """JML Portfolio CLI
 2) Apply mock AD changes
 3) Run tests
 4) Show latest audit-log lines
-5) Exit"""
+5) Reset demo data (restore seed mock AD + HR snapshot)
+6) Exit"""
 
 
 def run_tests() -> int:
@@ -65,9 +67,12 @@ def main() -> None:
         elif choice == "4":
             show_latest_audit_lines()
         elif choice == "5":
+            reset_demo_state()
+            print("Demo data reset from seed/. Run option 1 to see the full JML demo again.")
+        elif choice == "6":
             break
         else:
-            print("Invalid option. Choose 1, 2, 3, 4, or 5.")
+            print("Invalid option. Choose 1, 2, 3, 4, 5, or 6.")
 
 
 if __name__ == "__main__":

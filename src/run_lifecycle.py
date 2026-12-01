@@ -5,10 +5,16 @@ from typing import Any, Dict, List
 from mock_ad_connector import MOCK_AD_FILE, MockActiveDirectoryConnector
 from action_planner import build_action_plan
 from audit_logger import create_run_id, write_audit_event
-from lifecycle import classify_all_users, load_previous_snapshot
-from rbac import load_rbac_mapping
-from read_hr_data import HR_FILE, read_hr_users
-from rbac import get_managed_ad_groups
+from correlation import correlate_accounts
+from demo_state import ensure_demo_state
+from lifecycle import (
+    STATE_FILE,
+    classify_all_users,
+    load_previous_snapshot,
+    save_snapshot,
+)
+from rbac import get_managed_ad_groups, load_rbac_mapping
+from read_hr_data import HR_FILE, aggregate_hr_source
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKUP_ROOT = PROJECT_ROOT / "backups" / "mock_ad"
@@ -57,27 +63,30 @@ def print_event(event):
         )
 
 
-def print_summary(event_counts, status_counts, action_count, mode) -> None:
+def print_summary(event_counts, status_counts, action_count, mode, orphan_count=0) -> None:
+    """Every action in the provisioning plan gets exactly ONE status,
+    so the status lines below always add up to "Total actions"."""
     print("\nSummary")
-    print(f"  Joiners:   {event_counts['JOINER']}")
-    print(f"  Movers:    {event_counts['MOVER']}")
-    print(f"  Leavers:   {event_counts['LEAVER']}")
-    print(f"  Unchanged: {event_counts['UNCHANGED']}")
+    print("  Identities")
+    print(f"    Joiners:          {event_counts['JOINER']}")
+    print(f"    Movers:           {event_counts['MOVER']}")
+    print(f"    Leavers:          {event_counts['LEAVER']}")
+    print(f"    Unchanged:        {event_counts['UNCHANGED']}")
+    print(f"    Orphan accounts:  {orphan_count} (flagged for review, not changed)")
+    print(f"  Actions (total {action_count})")
     if mode == DRY_RUN_MODE:
-        print(f"  Planned:   {status_counts['PLANNED']}")
-        print(f"  Blocked:   {status_counts['BLOCKED']}")
-        print(f"  Skipped:   {status_counts['SKIPPED']}")
-        print(f"  Not found: {status_counts['NOT_FOUND']}")
-        print(f"  Planned actions: {action_count}")
-        print("  Mode: DRY_RUN — no directory changes were made.")
+        print(f"    Planned:          {status_counts['PLANNED']}")
     else:
-        print(f"  Applied:   {status_counts['APPLIED']}")
-        print(f"  Skipped:   {status_counts['SKIPPED']}")
-        print(f"  Not found: {status_counts['NOT_FOUND']}")
-        print(f"  Failed:    {status_counts['FAILED']}")
-        print(f"  Rolled back: {status_counts['ROLLED_BACK']}")
-        print(f"  Applied actions: {action_count}")
-        print("  Mode: APPLY_MOCK — wrote only to mock_data/ad_directory.json.")
+        print(f"    Applied:          {status_counts['APPLIED']}")
+        print(f"    Failed:           {status_counts['FAILED']}")
+    print(f"    Skipped:          {status_counts['SKIPPED']}")
+    print(f"    Not found:        {status_counts['NOT_FOUND']}")
+    print(f"  Blocked identities: {status_counts['BLOCKED']} (no RBAC policy)")
+    if mode == DRY_RUN_MODE:
+        print("  Mode: DRY_RUN - no directory changes were made.")
+    else:
+        print(f"  Rollbacks:          {status_counts['ROLLED_BACK']}")
+        print("  Mode: APPLY_MOCK - wrote only to the mock AD directory file.")
     print("  Audit log: logs/jml_audit.jsonl")
 
 
@@ -153,10 +162,19 @@ def run_lifecycle(
     directory_file: Path = MOCK_AD_FILE,
     audit_log_file: Path = AUDIT_LOG_FILE,
     backup_root: Path = BACKUP_ROOT,
+    state_file: Path = STATE_FILE,
+    hr_file: Path = HR_FILE,
 ) -> Dict[str, Any]:
     run_id = create_run_id()
-    current_users = read_hr_users(HR_FILE)
-    previous_users_by_id = load_previous_snapshot()
+
+    # First run on a fresh clone: copy the demo starting data from seed/.
+    created = ensure_demo_state(directory_file=directory_file, state_file=state_file)
+    if created:
+        print(f"Initialized demo data from seed/: {', '.join(created)}")
+
+    # 1. Aggregate the authoritative source (HR) and the target source (mock AD).
+    current_users = aggregate_hr_source(hr_file)
+    previous_users_by_id = load_previous_snapshot(state_file)
     mapping = load_rbac_mapping()
     connector = MockActiveDirectoryConnector(directory_file=directory_file)
     managed_ad_groups = get_managed_ad_groups(mapping)
@@ -172,11 +190,43 @@ def run_lifecycle(
     abort_run = False
 
     print(f"\nJML {mode} | run_id={run_id}")
+    print(
+        f"Aggregated {len(current_users)} identities from HR and "
+        f"{len(connector.directory['users'])} accounts from mock AD"
+    )
+
+    # 2. Correlate accounts to identities and flag orphan accounts.
+    correlation = correlate_accounts(current_users, connector)
+    orphan_accounts = correlation["uncorrelated"]
+    if orphan_accounts:
+        print("\nORPHAN ACCOUNTS (in AD but not in HR - flagged for review)")
+        for account in orphan_accounts:
+            print(
+                f"  {account['employee_id']} | {account['sam_account_name']} | "
+                f"enabled={account.get('enabled')} | groups={', '.join(account.get('groups', []))}"
+            )
+            write_audit_event(
+                run_id=run_id,
+                event_type="CORRELATION",
+                employee_id=account["employee_id"],
+                email=account.get("email", ""),
+                action="REVIEW_ORPHAN_ACCOUNT",
+                target_system="ACTIVE_DIRECTORY",
+                status="FLAGGED",
+                mode=mode,
+                details={
+                    "reason": "Account has no matching HR identity",
+                    "groups": account.get("groups", []),
+                },
+                log_file=audit_log_file,
+            )
 
     if mode == APPLY_MOCK_MODE:
         print("JML APPLY_MOCK | writing only to mock_data/ad_directory.json")
         backup_file = connector.create_timestamped_backup(backup_root)
         print(f"Backup created: {_format_path(backup_file)}")
+
+    print("\nPROVISIONING PLAN (lifecycle event per identity)")
 
     for event in events:
         if abort_run:
@@ -220,6 +270,7 @@ def run_lifecycle(
                     skipped_action["status"] = "SKIPPED"
                     print_action(skipped_action)
                     status_counts["SKIPPED"] += 1
+                    action_count += 1
                     write_audit_event(
                         run_id=run_id,
                         event_type=event["event_type"],
@@ -240,6 +291,7 @@ def run_lifecycle(
                 if action.get("status") in ("SKIPPED", "NOT_FOUND"):
                     print_action(action)
                     status_counts[action["status"]] += 1
+                    action_count += 1
                     write_audit_event(
                         run_id=run_id,
                         event_type=event["event_type"],
@@ -284,6 +336,7 @@ def run_lifecycle(
                     action_count += 1
                 except Exception as error:
                     status_counts["FAILED"] += 1
+                    action_count += 1
                     print(f"  APPLY_MOCK FAILED: {error}")
                     write_audit_event(
                         run_id=run_id,
@@ -313,6 +366,7 @@ def run_lifecycle(
                             mode=mode,
                             details={
                                 "reason": "Restored mock AD from backup after failure",
+                                "note": "Every APPLIED event earlier in this run_id was reverted",
                                 "backup_file": str(backup_file),
                             },
                             log_file=audit_log_file,
@@ -341,14 +395,21 @@ def run_lifecycle(
                 log_file=audit_log_file,
             )
 
+    # 3. Remember this HR state for the next run, but only after a clean apply.
+    #    (Dry-runs change nothing, and a failed apply was rolled back.)
+    if mode == APPLY_MOCK_MODE and not abort_run:
+        save_snapshot(current_users, state_file)
+        print(f"\nHR snapshot saved: {_format_path(state_file)}")
+
     event_counts = Counter(event["event_type"] for event in events)
-    print_summary(event_counts, status_counts, action_count, mode)
+    print_summary(event_counts, status_counts, action_count, mode, len(orphan_accounts))
 
     return {
         "run_id": run_id,
         "event_counts": event_counts,
         "status_counts": status_counts,
         "action_count": action_count,
+        "orphan_accounts": [account["employee_id"] for account in orphan_accounts],
     }
 
 

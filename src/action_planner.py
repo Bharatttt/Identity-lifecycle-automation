@@ -84,26 +84,56 @@ def build_action_plan(
 
     if event_type == "JOINER":
         desired_groups = get_groups_for_user(current_user, mapping)
+        desired_managed_groups = [
+            group for group in desired_groups["ad_groups"]
+            if group in managed_ad_groups
+        ]
 
-        actions = [
-            _make_action(
-                target_system="ACTIVE_DIRECTORY",
-                action="CREATE_USER",
-            ),
+        # Correlate first: if an account with this employee_id already exists,
+        # do not create a duplicate - just reconcile its managed groups.
+        existing_account = connector.find_user_by_employee_id(
+            current_user["employee_id"]
+        )
+
+        if existing_account:
+            actual_managed_groups = [
+                group for group in existing_account.get("groups", [])
+                if group in managed_ad_groups
+            ]
+            actions = [
+                _make_action(
+                    target_system="ACTIVE_DIRECTORY",
+                    action="CREATE_USER",
+                    status="SKIPPED",
+                    details={"reason": "Account already exists (correlated by employee_id)"},
+                ),
+            ]
+            actions.extend(
+                _build_group_actions(
+                    previous_groups=actual_managed_groups,
+                    desired_groups=desired_managed_groups,
+                    target_system="ACTIVE_DIRECTORY",
+                )
+            )
+        else:
+            actions = [
+                _make_action(
+                    target_system="ACTIVE_DIRECTORY",
+                    action="CREATE_USER",
+                ),
+            ]
+            actions.extend(
+                _build_group_actions(
+                    previous_groups=[],
+                    desired_groups=desired_managed_groups,
+                    target_system="ACTIVE_DIRECTORY",
+                )
+            )
+
+        actions.append(
             _make_action(
                 target_system="ENTRA_ID",
                 action="CREATE_USER",
-            ),
-        ]
-
-        actions.extend(
-            _build_group_actions(
-                previous_groups=[],
-                desired_groups=[
-                    group for group in desired_groups["ad_groups"]
-                    if group in managed_ad_groups
-                ],
-                target_system="ACTIVE_DIRECTORY",
             )
         )
 

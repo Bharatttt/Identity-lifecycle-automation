@@ -28,6 +28,9 @@ def classify_user(
     previous_user: Optional[Dict[str, str]],
 ) -> Tuple[str, Dict[str, Dict[str, str]]]:
     if current_user["status"] == "terminated":
+        # Already processed as a leaver in an earlier run: nothing new to do.
+        if previous_user is not None and previous_user.get("status") == "terminated":
+            return "UNCHANGED", {}
         return "LEAVER", {}
 
     if previous_user is None:

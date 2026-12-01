@@ -1,5 +1,7 @@
-ldap3
-requests
-msal
-python-dotenv
-boto3
+# No third-party packages are needed: the project uses only the Python
+# standard library (3.8+).
+#
+# Planned for the future Entra ID read-only milestone (not used yet):
+#   msal
+#   requests
+#   python-dotenv

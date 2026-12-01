@@ -1,143 +1,170 @@
 # Identity Lifecycle Automation
 
-Portfolio-ready Joiner-Mover-Leaver (JML) automation in Python, designed for safe local execution with mock data only.
+Portfolio-ready Joiner-Mover-Leaver (JML) automation in Python, modelled on how identity governance (IGA) tools such as SailPoint work. It runs safely on your machine with mock data only.
 
 ## Overview
 
 This project demonstrates a safe IAM lifecycle workflow that:
 
-- Reads HR data from CSV
+- Aggregates identities from an HR file (the authoritative source)
+- Correlates mock Active Directory accounts to HR identities and flags orphan accounts
 - Classifies identities as Joiners, Movers, Leavers, or Unchanged
 - Maps department and role to approved RBAC access
-- Reconciles actual mock Active Directory group memberships with required policy groups
-- Supports both `DRY_RUN` and `APPLY_MOCK` modes
-- Writes structured JSONL audit logs for every action
+- Reconciles actual mock AD group memberships against the access policy requires
+- Supports `DRY_RUN` (plan only) and `APPLY_MOCK` (write to mock AD with backup and rollback)
+- Writes structured JSONL audit logs for every decision
 
 This project is intentionally scoped for portfolio work and does **not** connect to any real Active Directory, Microsoft Entra ID, AWS, or production system.
 
+## Quick Start
+
+Requires Python 3.8+ and no third-party packages.
+
+```bash
+git clone https://github.com/Bharatttt/Identity-lifecycle-automation.git
+cd Identity-lifecycle-automation
+python src/cli.py
+```
+
+On the first run, the demo data is copied from `seed/` automatically. Then:
+
+1. Choose **1** (dry-run) to see the provisioning plan.
+2. Choose **2** (apply) to write the changes to the mock AD.
+3. Choose **1** again. Everyone is now `UNCHANGED` and there are 0 actions, because the run is idempotent.
+4. Choose **5** to reset the demo data and replay it.
+
 ## Features
 
-- Joiner-Mover-Leaver lifecycle classification
-- RBAC-based access planning
-- Mock Active Directory reconciliation
-- Managed-group protection
-- Structured audit logging
-- CLI-based execution
-- Safe mock apply mode with backup and rollback
-- Focused unit tests for reconciliation behavior
+- Joiner-Mover-Leaver lifecycle classification against a saved HR snapshot
+- Correlation by `employee_id`, with an orphan account report
+- RBAC-based access planning, where unmapped departments or roles are blocked
+- Reconciliation against **actual** directory state, not the previous HR role
+- Managed-group protection: groups outside the registry are never removed
+- Joiners are correlated first, so an existing account is never created twice
+- Safe mock apply mode with timestamped backup and automatic rollback
+- Structured JSONL audit logging
+- Menu-driven CLI, including a demo reset
+- Unit tests for reconciliation, apply, rollback, orphans, idempotency, and fresh-clone setup
 
-## Architecture Summary
+## How It Works
 
-- `data/hr_users.csv` - HR source of truth
-- `state/previous_hr_snapshot.json` - Prior HR snapshot used for lifecycle classification
-- `config/rbac_mapping.json` - Department and role-based access policy
-- `mock_data/ad_directory.json` - Mock Active Directory users and groups
-- `src/lifecycle.py` - Classifies identities
-- `src/action_planner.py` - Builds lifecycle actions
-- `src/mock_ad_connector.py` - Reads and updates mock AD state
-- `src/audit_logger.py` - Writes JSONL audit events
-- `src/run_lifecycle.py` - Executes the lifecycle workflow
-- `src/cli.py` - Provides a menu-driven CLI
+```text
+data/hr_users.csv ──► read_hr_data.py    aggregate the authoritative source (HR)
+seed/ → state/    ──► lifecycle.py       compare with last snapshot → JOINER / MOVER / LEAVER / UNCHANGED
+mock_data/        ──► correlation.py     link AD accounts to HR identities, flag orphans
+config/rbac_*.json──► rbac.py            department + role → required groups
+                      action_planner.py  required vs actual groups → ADD / REMOVE / DISABLE plan
+                      run_lifecycle.py   DRY_RUN: print + log | APPLY_MOCK: backup → write → rollback on failure
+                      audit_logger.py    every decision → logs/jml_audit.jsonl
+                      cli.py             menu that runs all of the above
+```
 
-## IAM Concepts Demonstrated
+## Project Layout
 
-### Joiner-Mover-Leaver
+- `data/hr_users.csv`: HR source of truth (authoritative source)
+- `config/rbac_mapping.json`: department and role-based access policy
+- `seed/ad_directory.json`: clean starting mock AD directory (committed)
+- `seed/previous_hr_snapshot.json`: clean starting HR snapshot (committed)
+- `mock_data/ad_directory.json`: runtime copy of the mock AD (gitignored, created from seed)
+- `state/previous_hr_snapshot.json`: runtime HR snapshot, saved after each clean apply (gitignored)
+- `src/read_hr_data.py`: aggregates and validates HR data
+- `src/correlation.py`: correlates accounts and finds orphan accounts
+- `src/lifecycle.py`: classifies identities
+- `src/rbac.py`: resolves required groups and the managed-group registry
+- `src/action_planner.py`: builds lifecycle actions (the provisioning plan)
+- `src/mock_ad_connector.py`: reads and updates the mock AD
+- `src/audit_logger.py`: writes JSONL audit events
+- `src/run_lifecycle.py`: runs the lifecycle workflow
+- `src/demo_state.py`: creates and resets demo data from `seed/`
+- `src/cli.py`: menu-driven CLI
+- `src/demo_*.py`: small lookup scripts for exploring the mock AD and RBAC
 
-The workflow classifies each employee as a Joiner, Mover, Leaver, or Unchanged identity based on current HR data and the previous HR snapshot.
+## SailPoint / IGA Concepts in This Project
 
-### RBAC
+| This project | SailPoint (IdentityIQ / Identity Security Cloud) term |
+|---|---|
+| `data/hr_users.csv` | Authoritative source |
+| `aggregate_hr_source()` | Aggregation |
+| `mock_data/ad_directory.json` | Source / application (target system) |
+| Match by `employee_id` in `correlation.py` | Correlation |
+| AD account with no HR record | Uncorrelated (orphan) account |
+| AD groups such as `GG-Finance` | Entitlements |
+| `rbac_mapping.json` department + role bundles | Roles / access profiles |
+| `active` / `terminated` HR status | Lifecycle states |
+| Action list from `action_planner.py` | Provisioning plan |
+| Managed-group registry | Entitlements governed by the IGA tool |
+| JSONL audit log | Audit events |
 
-Approved access is derived from `config/rbac_mapping.json` using department and role.
+## Demo Scenario
 
-### Least Privilege
+The seed data is designed so that one dry-run shows every case:
 
-Only groups explicitly approved by policy are planned or applied.
+| Employee | Case | What happens |
+|---|---|---|
+| E1001 Aarav Sharma | Unchanged | No action |
+| E1002 Meera Iyer | Mover: Finance Financial Analyst → Engineering QA Engineer | Adds `GG-Engineering`, `GG-QA-Engineers`, `GG-Test-Environment`; removes `GG-Finance`, `GG-Finance-Analysts`, `GG-Finance-Reporting`; **keeps the unmanaged `GG-Shadow-Access`** |
+| E1003 Rohan Das | Leaver, with no AD account | `DISABLE_USER [NOT_FOUND]`, cleanup `[SKIPPED]`, reported honestly instead of faking success |
+| E1004 Ananya Rao | Joiner | Creates the account and adds the Finance groups |
+| E0950 Old Contractor | Orphan account (in AD, not in HR) | Flagged for review and left unchanged |
 
-### Audit Logging
-
-Each action is recorded in JSONL format with run metadata, event type, employee ID, action, target system, status, and non-secret details.
-
-## Managed Group Registry
-
-The managed AD group registry is derived from the AD group names in `config/rbac_mapping.json` by collecting:
-
-- Each department's default AD groups
-- Each role's AD groups
-
-Only groups in that managed registry can be removed during reconciliation. Any group outside that registry is treated as unmanaged and left untouched.
+Dry-run summary: 1 joiner, 1 mover, 1 leaver, 1 unchanged, 1 orphan, 26 actions (24 planned, 1 skipped, 1 not found).
 
 ## Operating Modes
 
 ### `DRY_RUN`
 
-- Prints planned lifecycle actions
+- Prints the provisioning plan
 - Writes audit events
-- Does not modify mock AD or any real system
+- Does not modify the mock AD or any real system
 
 ### `APPLY_MOCK`
 
 - Writes only to `mock_data/ad_directory.json`
 - Creates a timestamped backup before the first write
-- Restores the backup automatically if a mock write fails
+- Restores the backup automatically if a mock write fails, and stops the run
 - Applies only mock Active Directory actions
 - Leaves Microsoft Entra ID actions as `SKIPPED`
+- Saves the HR snapshot only after a run with no failures, so the next run sees the new baseline
 
-## How to Run
+## Managed Group Registry
 
-Run the CLI:
+The managed AD group registry is built from the AD group names in `config/rbac_mapping.json`:
 
-```bash
-python src/cli.py
-```
+- Each department's default AD groups
+- Each role's AD groups
 
-Menu options:
+Only groups in this registry can be removed. Any other group (for example `GG-Shadow-Access`) is treated as unmanaged and left untouched.
 
-- Run dry-run lifecycle
-- Apply mock AD changes
-- Run tests
-- Show latest audit-log lines
-- Exit
+## Audit Log
 
-You can also run the dry-run workflow directly:
+Each line in `logs/jml_audit.jsonl` includes `timestamp_utc`, `run_id`, `event_type`, `employee_id`, `email`, `action`, `target_system`, `status`, `mode`, and non-secret `details`.
 
-```bash
-python src/run_lifecycle.py
-```
+Statuses: `PLANNED`, `APPLIED`, `SKIPPED`, `NOT_FOUND`, `BLOCKED`, `FAILED`, `ROLLED_BACK`, `FLAGGED`.
 
 ## Testing
-
-Run the reconciliation tests with:
-
-```bash
-python -m unittest discover -s tests -p "test_group_reconciliation.py"
-```
-
-Run all tests with:
 
 ```bash
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
-## Example Scenario
-
-### E1002 - Mover
-
-For employee `E1002` (Meera Iyer), the lifecycle run detects a mover event from Finance Financial Analyst to Engineering QA Engineer.
-
-The workflow:
-
-- Plans `UPDATE_USER_ATTRIBUTES`
-- Adds required managed AD groups such as `GG-Engineering`, `GG-QA-Engineers`, and `GG-Test-Environment`
-- Removes only managed groups that are no longer required, such as `GG-Finance`, `GG-Finance-Analysts`, and `GG-Finance-Reporting`
-
-This demonstrates role-based access reconciliation using actual mock directory state.
+Tests use temporary copies of `seed/`, so they never change your local demo data.
 
 ## Limitations
 
 - Active Directory integration is mock-based only
-- Microsoft Entra ID actions are placeholder planning only
+- Microsoft Entra ID actions are placeholder planning only, and the Entra mover plan is still based on the previous HR role rather than actual Entra state
+- The managed-group registry is global, so a mover loses managed groups from any department they no longer belong to
+- `leave` status is accepted but has no suspend action yet
 - No real directory or cloud changes are performed
-- The project is designed for safe local portfolio demonstration
+
+## Roadmap
+
+- Suspend accounts for `leave` status (lifecycle state)
+- Restructure policy into roles → access profiles → entitlements
+- Manager access-review (certification) campaign
+- Separation-of-duties (SoD) policy checks
+- SCIM 2.0 API so IGA tools (SailPoint, Okta, Entra ID) could provision into the app
+- Entra ID read-only integration via Microsoft Graph
 
 ## License
 
